@@ -34,12 +34,14 @@ class _PronunciationHomeScreenState extends State<PronunciationHomeScreen> {
     _loadAssignedPractice();
   }
 
+  // parent/app assign කරපු practice එක LocalStorage එකෙන් කියවනවා — banner එක පෙන්නන්න.
   Future<void> _loadAssignedPractice() async {
     final assignment = await LocalStorage.getAssignedPractice(AppState.name);
     if (!mounted) return;
     setState(() => _assignedPractice = assignment);
   }
 
+  // assigned practice: ඒ sound එක තියෙන වචන shuffle කරලා session එකක් පටන් ගන්නවා (isAssignedPractice = true).
   void _startAssignedPractice() {
     final assignment = _assignedPractice;
     if (assignment == null) return;
@@ -64,6 +66,7 @@ class _PronunciationHomeScreenState extends State<PronunciationHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final grade = AppState.grade;
+    // levels 5ක් (Level 1–5); වචන WordData එකෙන්, grade සහ language අනුව.
     final levels = WordData.levels(grade);
     final isGrade4 = grade == 'grade4';
 
@@ -202,6 +205,7 @@ class _PronunciationHomeScreenState extends State<PronunciationHomeScreen> {
                       level: level,
                       index: i,
                       onTap: () {
+                        // level tap: ඒ level එකේ වචන shuffle කරලා session screen එකට යනවා.
                         final words = WordData.forLevel(grade, level['key'] as String)
                           ..shuffle();
                         Navigator.pushNamed(

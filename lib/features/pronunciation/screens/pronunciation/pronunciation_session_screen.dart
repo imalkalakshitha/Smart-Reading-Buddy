@@ -12,7 +12,7 @@ import 'package:smart_reading_buddy/core/models/local_storage.dart';
 import 'package:smart_reading_buddy/core/router/app_router.dart';
 import 'package:smart_reading_buddy/core/models/pronunciation_result.dart';
 import 'package:smart_reading_buddy/features/pronunciation/services/coaching_strategy.dart';
-import 'package:smart_reading_buddy/core/services/speech/gemini_sinhala_scorer.dart';
+import 'package:smart_reading_buddy/core/services/speech/cloud_sinhala_scorer.dart';
 import 'package:smart_reading_buddy/core/services/speech/hybrid_pronunciation_scorer.dart';
 import 'package:smart_reading_buddy/core/services/ble_command_service.dart';
 import 'package:smart_reading_buddy/features/pronunciation/services/phoneme_substitution_analyzer.dart';
@@ -37,16 +37,21 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
   // hits 4, retrying no longer auto-hides the result overlay — a persistent
   // "Skip this word" button appears instead (tap required, not automatic).
   int _failCount = 0;
+  // fail 3කට පස්සේ 'Skip this word' button එක පෙන්නනවා.
   static const int _maxFailsBeforeSkip = 3;
   bool _recording = false;
   Timer? _autoStopTimer;
+  // උපරිම recording කාලය 7s — VAD නැවැත්තුවේ නැත්නම් safety net එක.
   static const _maxRecordingDuration = Duration(seconds: 7);
 
+  // VAD: volume ≥ 0.12 = කතා කරනවා, < 0.06 = නිශ්ශබ්දයි;
+  // මැද අගයන් ගණන් ගන්නේ නැහැ (hysteresis) — noise නිසා වැරදි stop නොවෙන්න.
   // ── Voice-activity auto-stop (VAD) ────────────────────────────────────
   // Amplitude-threshold only — no transcription happens during recording,
   // this just detects speech-then-silence to time the auto-stop.
   static const double _vadSpeechThreshold  = 0.12;
   static const double _vadSilenceThreshold = 0.06;
+  // නිශ්ශබ්දතාවය 1.3s දිගටම තිබුණොත් auto-stop.
   // TEST VALUE — was 900ms. Diagnosing error_no_match/NO_SPEECH on short
   // single-syllable words (e.g. "pen") despite loud, clearly-captured
   // speech (peak=1.0): the leading theory is that .stop() fires too soon
@@ -57,6 +62,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
   // permanently if it does. Not the same constant as Timed Reading's own
   // 2500ms silenceGrace (timed_reading_speech_bridge.dart) — untouched.
   static const Duration _vadSilenceGrace   = Duration(milliseconds: 1300);
+  // අකුරු 4 හෝ අඩු වචන වලට අවම මුළු කාලය 1.4s — Android STT කෙටි session වල fail වෙනවා.
   // CONFIRMED from live testing: bumping _vadSilenceGrace alone (900ms ->
   // 1300ms above) didn't fix it — short words (<=4 letters: pen/sun/cat/
   // dog/pig/eat/ice) still returned error_no_match/NO_SPEECH at peak
@@ -203,6 +209,8 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     return shorter.length / longer.length < 0.6;
   }
 
+  // _onMicTap: එක tap එකකින් recording පටන් ගන්නවා (stop button නැහැ);
+  // 7s timer එක පටන් ගන්නවා, volume stream එක _onVadSample එකට යවනවා.
   void _onMicTap() {
     // Single-tap-to-start only — recording stops itself via VAD auto-stop
     // (or the 7s ceiling), so a tap while already recording is a no-op.
@@ -220,6 +228,8 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     _vadSub = HybridPronunciationScorer.amplitudeStream.listen(_onVadSample);
   }
 
+  // VAD: ළමයා කතා කළාට පස්සේ 1.3s නිශ්ශබ්ද වුණොත් _stopAndScore.
+  // කතා කරන්න කලින් තියෙන නිශ්ශබ්දතාවය ගණන් ගන්නේ නැහැ.
   /// VAD sample handler — amplitude-threshold only, no transcription.
   /// Arms once the child has spoken at least once (so pre-speech room
   /// noise/silence never triggers auto-stop), then auto-stops after
@@ -257,6 +267,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     }
   }
 
+  // _stopAndScore: recording නවත්තලා score කරනවා, ඊට පස්සේ feedback සහ coaching.
   Future<void> _stopAndScore() async {
     if (!_recording) return;
     _autoStopTimer?.cancel();
@@ -275,6 +286,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
 
     final lang     = AppState.language == 'sinhala' ? 'si' : 'en';
     final gradeNum = AppState.grade == 'grade4' ? 4 : 3;
+    // scorer call: English → STT, Sinhala → DTW (pKey = romanised key).
     final result   = await HybridPronunciationScorer.stopAndScore(
       word:          _currentWord.pKey,
       lang:          lang,
@@ -285,6 +297,8 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     if (!mounted) return;
     setState(() => _scoring = false);
 
+    // NO_SPEECH: buddy ට LOUDER යවනවා; fail එකක් විදිහට ගණන් ගන්නවා,
+    // නමුත් PEPA data වලට එකතු කරන්නේ නැහැ.
     // No speech detected — doesn't count toward PEPA/_attempt (no data was
     // captured to score), but does count toward the fail-then-skip total,
     // same as WRONG/ALMOST.
@@ -318,11 +332,14 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     // NO_INTERNET, so this branch is unreachable. See
     // HybridPronunciationScorer.stopAndScore's Sinhala-branch doc comment.
 
+    // BLE buddy: OK → PRAISE, ALMOST/WRONG → RETRY (:EN / :SI).
     // Fixed command keywords for the physical buddy speaker, decoupled
     // from the on-screen result text below — same pattern as EduPlay's
     // activity_screen.dart. OK = correct; ALMOST/WRONG = incorrect.
     BleCommandService.instance.send(result.verdict == 'OK' ? 'PRAISE:$_bleLanguageCode' : 'RETRY:$_bleLanguageCode');
 
+    // _allAttempts: හැම attempt එකක්ම memory එකේ තියාගන්නවා, session අන්තිමේ SQLite එකට.
+    // dtw_score = verdict අනුව 0.9 / 0.7 / 0.25 — ඇත්ත DTW distance එකක් නෙවෙයි.
     const scoreMap = {'OK': 0.9, 'ALMOST': 0.7, 'WRONG': 0.25};
     _allAttempts.add({
       'word':           _currentWord.word,
@@ -344,6 +361,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       'recognized_text': result.rawTranscript,
     });
 
+    // phoneme substitution analysis: WRONG/ALMOST වලට විතරයි, transcript එකක් තියෙනවා නම්.
     // Phonological substitution analysis — only meaningful for a genuine
     // mismatch, and only when the scorer actually heard something.
     if (result.verdict == 'WRONG' || result.verdict == 'ALMOST') {
@@ -358,6 +376,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       }
     }
 
+    // word confusion: වෙනත් ඇත්ත English වචනයක් කිව්වද බලනවා (උදා: sun වෙනුවට cat) — English විතරයි.
     // Word Confusion Patterns — a full valid-word swap, checked
     // regardless of verdict (an accepted phonetic-variant match, e.g.
     // "pin" for "pen", never qualifies — see _detectWordConfusion).
@@ -375,6 +394,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       }
     }
 
+    // coaching: fail 1 → 'Try again', 2 → reference audio, 3 → audio + mouth guide (VMG).
     // ── Coaching ─────────────────────────────────────────────────────────────
     final coaching = result.verdict == 'OK'
         ? CoachingStrategy.forPass(lang)
@@ -389,6 +409,8 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       _showResult = true;
       _coaching   = coaching;
     });
+    // canAdvance: OK නම් ඉදිරියට; fail 3ක් නම් Skip button;
+    // නැත්නම් retry — result overlay එක 1.8s කින් හැංගෙනවා.
     // Reaching the fail cap no longer auto-advances anything — it just
     // reveals a "Skip this word" button the child has to tap (see
     // _buildResultOverlay). OK always lets the child continue (unchanged).
@@ -423,6 +445,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     }
   }
 
+  // _recordFinalResult: වචනයේ හොඳම ප්‍රතිඵලය (OK > ALMOST > WRONG) අනුව correct/almost/wrong සහ XP එකතු කරනවා.
   void _recordFinalResult(PronunciationResult result) {
     final best = _allAttempts
         .where((a) => a['word'] == _currentWord.word)
@@ -444,6 +467,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     }
   }
 
+  // _advance: ඊළඟ වචනයට යනවා; අන්තිම වචනය නම් _finish().
   void _advance() {
     _audioPlayer.stop();
     setState(() => _playing = false);
@@ -462,6 +486,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     }
   }
 
+  // _finish: session එක SQLite එකට save කරලා results screen එකට යනවා.
   Future<void> _finish() async {
     _stopwatch.stop();
     final hardPhonemes = <String>[];
@@ -482,6 +507,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
 
     // Persist session to SQLite so dashboard XP and streak are real.
     try {
+      // save 1: sessions table — session summary; අලුත් sessionId එක ලැබෙනවා.
       final sessionId = await SessionLogger.saveSession(
         grade:           AppState.grade,
         language:        AppState.language,
@@ -495,7 +521,9 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
         isAssignedPractice: widget.args.isAssignedPractice,
         assignedPhoneme:    widget.args.assignedPhoneme,
       );
+      // save 2: word_attempts — හැම attempt එකකටම row එකක්.
       await SessionLogger.saveWordAttempts(sessionId, _allAttempts);
+      // save 3: phoneme_attempts (PEPA) — sound එකකට row එකක්, profile_name එක්ක.
       // PEPA: log phoneme-level error data for parent analytics.
       await SessionLogger.savePhonemeAttempts(
         sessionId:    sessionId,
@@ -506,6 +534,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       debugPrint('[PEPA] saved sessionId=$sessionId profileName="${AppState.name}" '
           'wordAttempts=${_allAttempts.length}');
 
+      // save 4: phoneme_substitutions — හොයාගත්ත sound swaps (උදා: M → B).
       // Phonological substitution patterns — one write per WRONG/ALMOST
       // word that produced at least one detected substitution.
       for (final entry in _allSubstitutions) {
@@ -520,6 +549,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       debugPrint('[PEPA] saved ${_allSubstitutions.length} substitution-bearing '
           'word attempts for sessionId=$sessionId');
 
+      // save 5: word_confusions — සම්පූර්ණ වචන මාරුවීම්.
       // Word Confusion Patterns — one write per qualifying attempt.
       for (final entry in _allWordConfusions) {
         await SessionLogger.saveWordConfusion(
@@ -533,6 +563,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
       debugPrint('[WordConfusion] saved ${_allWordConfusions.length} word-confusion '
           'attempts for sessionId=$sessionId');
 
+      // save 6: පරණ audio files මකනවා — අන්තිම sessions 5 විතරක් තියාගන්නවා.
       // Storage-cleanup policy for English attempt audio — keeps only the
       // last 5 sessions' worth of WRONG-attempt WAVs, deleting older ones.
       // Runs once per session (here, not per-attempt), after this
@@ -569,6 +600,8 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
     );
   }
 
+  // auto-assign: WRONG (නැත්නම් ALMOST) වචන වල වැඩිපුරම තියෙන sound එක practice එකට දානවා;
+  // parent assign කරපු එකක් දැනටමත් තියෙනවා නම් overwrite කරන්නේ නැහැ.
   /// System-triggered counterpart to the parent's manual "Assign Practice"
   /// button (_assignPractice in parent_pronunciation_analytics_screen.dart)
   /// — same LocalStorage.setAssignedPractice/getAssignedPractice slot,
@@ -1032,7 +1065,7 @@ class _PronunciationSessionScreenState extends State<PronunciationSessionScreen>
                         ),
                         const SizedBox(height: 8),
                         ValueListenableBuilder<bool>(
-                          valueListenable: GeminiSinhalaScorer.isRetrying,
+                          valueListenable: CloudSinhalaScorer.isRetrying,
                           builder: (context, retrying, _) => Text(
                             retrying
                                 ? 'මොහොතක් රැඳී සිටින්න...' // "Please wait..." (retrying)

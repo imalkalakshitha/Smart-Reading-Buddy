@@ -43,6 +43,8 @@ class PracticeSuggestionService {
       crossLanguagePhonemeMap.map((m) => m.sinhalaSoundKey).toList()
         ..sort((a, b) => b.length.compareTo(a.length));
 
+  // getSuggestions: ≥ 3 වතාවක් වුණු swap patterns ගන්නවා, hand-written tip එකක් හොයනවා (නැත්නම් skip);
+  // ඒ sound එක තියෙන app වචන 6ක් දක්වා practice එකට දෙනවා.
   static Future<List<PracticeSuggestion>> getSuggestions({
     required String profileName,
   }) async {
@@ -108,6 +110,7 @@ class PracticeSuggestionService {
     return null;
   }
 
+  // wordsForPhoneme: assigned practice එකට වචන — English IPA exact match, Sinhala prefix match (උදා: 'rə' → 'r').
   /// Public entry point so other features (e.g. the Assigned Practice
   /// child-side session) can reuse the exact same word-filtering rules
   /// used for Practice Suggestions, instead of re-implementing them.

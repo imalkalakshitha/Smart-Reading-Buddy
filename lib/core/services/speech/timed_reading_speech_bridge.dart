@@ -4,7 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:smart_reading_buddy/config/api_keys.dart';
-import 'package:smart_reading_buddy/core/services/speech/gemini_sinhala_scorer.dart';
+import 'package:smart_reading_buddy/core/services/speech/cloud_sinhala_scorer.dart';
 import 'package:smart_reading_buddy/core/services/speech/hybrid_pronunciation_scorer.dart';
 
 /// ENGLISH ONLY as of the Sinhala Gemini-removal redesign (see
@@ -93,22 +93,22 @@ class TimedReadingSpeechBridge {
     await _partialResultSub?.cancel();
     _partialResultSub = null;
 
-    // Sinhala-only: GeminiSinhalaScorer.isRetrying is a public
+    // Sinhala-only: CloudSinhalaScorer.isRetrying is a public
     // ValueNotifier<bool> already exposed for UI ("please wait,
     // retrying..."). Observed here read-only to measure actual 429-retry
-    // backoff duration for logging — gemini_sinhala_scorer.dart itself
+    // backoff duration for logging — cloud_sinhala_scorer.dart itself
     // is untouched, this only listens to a field it already exposes.
     var retryWaitMs = 0;
     DateTime? retryStartedAt;
     void onRetryChanged() {
-      if (GeminiSinhalaScorer.isRetrying.value) {
+      if (CloudSinhalaScorer.isRetrying.value) {
         retryStartedAt = DateTime.now();
       } else if (retryStartedAt != null) {
         retryWaitMs += DateTime.now().difference(retryStartedAt!).inMilliseconds;
         retryStartedAt = null;
       }
     }
-    if (lang == 'si') GeminiSinhalaScorer.isRetrying.addListener(onRetryChanged);
+    if (lang == 'si') CloudSinhalaScorer.isRetrying.addListener(onRetryChanged);
 
     try {
       final result = await HybridPronunciationScorer.stopAndScore(
@@ -121,7 +121,7 @@ class TimedReadingSpeechBridge {
         // "Done" button) and doesn't need AudioPreprocessor's RMS-trim —
         // confirmed via live testing that trim was cutting full-sentence
         // recordings down to just the first word. See
-        // GeminiSinhalaScorer.stopAndScore's doc for full detail.
+        // CloudSinhalaScorer.stopAndScore's doc for full detail.
         skipPreprocessing: true,
       );
       final transcript = result.rawTranscript;
@@ -136,7 +136,7 @@ class TimedReadingSpeechBridge {
         geminiRetryWaitMs: retryWaitMs,
       );
     } finally {
-      if (lang == 'si') GeminiSinhalaScorer.isRetrying.removeListener(onRetryChanged);
+      if (lang == 'si') CloudSinhalaScorer.isRetrying.removeListener(onRetryChanged);
     }
   }
 
@@ -165,7 +165,7 @@ class TimedReadingSpeechBridge {
 }
 
 /// Sinhala Timed Reading's own independent audio recorder — deliberately
-/// separate from GeminiSinhalaScorer/HybridPronunciationScorer (both
+/// separate from CloudSinhalaScorer/HybridPronunciationScorer (both
 /// off-limits pronunciation-module files, and both now unused for
 /// Sinhala Timed Reading entirely). Gemini transcription/scoring is no
 /// longer part of the Sinhala Timed Reading flow at all: recording is

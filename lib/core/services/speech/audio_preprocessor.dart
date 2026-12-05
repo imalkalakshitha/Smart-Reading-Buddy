@@ -44,7 +44,7 @@ class AudioStats {
 ///
 /// Only handles 16-bit PCM WAV, which is what every recorder in this app
 /// produces (RecordConfig(encoder: AudioEncoder.wav, ...) — see
-/// SimplePronunciationScorer/GeminiSinhalaScorer). If a file doesn't match
+/// SimplePronunciationScorer/CloudSinhalaScorer). If a file doesn't match
 /// that shape, [process] leaves it untouched and returns null.
 class AudioPreprocessor {
   AudioPreprocessor._();

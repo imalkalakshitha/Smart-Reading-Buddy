@@ -8,9 +8,9 @@ import 'package:smart_reading_buddy/core/models/app_colors.dart';
 import 'package:smart_reading_buddy/core/models/app_state.dart';
 import 'package:smart_reading_buddy/core/models/timed_reading_session.dart';
 import 'package:smart_reading_buddy/core/router/app_router.dart';
-import 'package:smart_reading_buddy/features/pronunciation/services/timed_reading_coaching_messages.dart';
+import 'package:smart_reading_buddy/features/timed_reading/services/timed_reading_coaching_messages.dart';
 import 'package:smart_reading_buddy/core/services/speech/timed_reading_speech_bridge.dart';
-import 'package:smart_reading_buddy/features/pronunciation/services/word_diff.dart';
+import 'package:smart_reading_buddy/features/timed_reading/services/word_diff.dart';
 
 /// Core Timed Reading session screen.
 ///
@@ -369,7 +369,7 @@ class _ReadingScreenState extends State<ReadingScreen> with WidgetsBindingObserv
     _paceNudgeShownThisUnit = false;
     if (_isSinhala) {
       // Own independent recorder — never touches
-      // GeminiSinhalaScorer/HybridPronunciationScorer at all.
+      // CloudSinhalaScorer/HybridPronunciationScorer at all.
       final path = await TimedReadingAudioRecorder.pathFor(
         sessionToken: _sessionAudioToken,
         unitIndex: _unitIndex,

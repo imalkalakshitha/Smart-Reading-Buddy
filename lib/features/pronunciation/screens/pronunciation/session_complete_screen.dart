@@ -30,6 +30,7 @@ class _SessionCompleteScreenState extends State<SessionCompleteScreen>
       duration: const Duration(milliseconds: 1800),
     )..forward();
 
+    // assigned practice session එක ඉවර වුණාම slot එක clear කරනවා — banner එක ආයේ පේන්නේ නැහැ.
     // Special assigned-practice sessions clear their flag on completion so
     // the home screen banner doesn't reappear until the parent assigns a
     // new one. Regular sessions never set this flag, so this is a no-op
@@ -46,8 +47,10 @@ class _SessionCompleteScreenState extends State<SessionCompleteScreen>
   }
 
   int get _total => widget.args.correct + widget.args.almost + widget.args.wrong;
+  // accuracy = (correct + almost × 0.5) ÷ මුළු වචන ගණන.
   double get _accuracy => _total == 0 ? 0 : (widget.args.correct + widget.args.almost * 0.5) / _total;
 
+  // grade: ≥ 85% → A, ≥ 70% → B, ≥ 50% → C, නැත්නම් D.
   String get _grade {
     if (_accuracy >= 0.85) return 'A';
     if (_accuracy >= 0.70) return 'B';

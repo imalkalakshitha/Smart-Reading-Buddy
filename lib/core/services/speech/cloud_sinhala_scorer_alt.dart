@@ -16,10 +16,10 @@ import 'package:smart_reading_buddy/config/api_keys.dart';
 /// the returned transcript against the expected word text.
 ///
 /// Fully self-contained — does not touch PronunciationScorer (DTW),
-/// GeminiSinhalaScorer, or HybridPronunciationScorer's English STT path.
+/// CloudSinhalaScorer, or HybridPronunciationScorer's English STT path.
 /// Requires internet; see [stopAndScore]'s NO_INTERNET result.
-class GroqSinhalaScorer {
-  GroqSinhalaScorer._();
+class CloudSinhalaScorerAlt {
+  CloudSinhalaScorerAlt._();
 
   static final _recorder = AudioRecorder();
 

@@ -36,6 +36,8 @@ import 'package:smart_reading_buddy/core/services/cmu_phoneme_lookup.dart';
 class PhonemeSubstitutionAnalyzer {
   PhonemeSubstitutionAnalyzer._();
 
+  // extract: transcript එකක් නැත්නම් හිස් list. English: වචන දෙකම CMU එකේ තියෙනවා නම් CMU phonemes;
+  // නැත්නම් letters (English) / letter clusters (Sinhala) — rough proxy එකක්.
   /// Returns the list of (expected, produced) phoneme substitutions found
   /// by aligning [expectedPhonemes] against [rawTranscript]. Empty if there's
   /// nothing to align (no transcript, or sequences too different in length
@@ -68,6 +70,8 @@ class PhonemeSubstitutionAnalyzer {
     return _alignSubstitutions(expectedPhonemes, produced);
   }
 
+  // CMU lookup: target වචනය සහ ඇහුණු පළමු වචනය offline CMU dictionary (වචන 57) එකේ හොයනවා;
+  // එකක් හරි නැත්නම් null → fallback.
   /// Looks up both [expectedWord] and the recognized text (first whitespace
   /// token of [rawTranscript], e.g. STT sometimes returns a short phrase)
   /// in the bundled CMU subset. Returns null unless BOTH resolve to a real
@@ -121,6 +125,7 @@ class PhonemeSubstitutionAnalyzer {
 
   // ── Alignment ────────────────────────────────────────────────────────────
 
+  // Levenshtein alignment: expected සහ produced sounds edit-distance table එකකින් ගළපනවා.
   /// Levenshtein alignment between [expected] and [produced] token
   /// sequences, returning only the substitution pairs from the cheapest
   /// edit path (insertions/deletions are not substitutions).
@@ -146,6 +151,7 @@ class PhonemeSubstitutionAnalyzer {
     // Backtrack from (m, n) to (0, 0), collecting substitution steps.
     final subs = <({String expected, String produced})>[];
     var i = m, j = n;
+    // traceback: substitution steps විතරක් save කරනවා (delete/insert නෙවෙයි), උදා: mother/bother → M→B.
     while (i > 0 && j > 0) {
       if (expected[i - 1] == produced[j - 1]) {
         i--; j--;

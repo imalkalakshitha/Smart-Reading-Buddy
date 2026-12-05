@@ -7,9 +7,9 @@ import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:smart_reading_buddy/core/models/pronunciation_result.dart';
-import 'package:smart_reading_buddy/core/services/speech/gemini_sinhala_scorer.dart';
+import 'package:smart_reading_buddy/core/services/speech/cloud_sinhala_scorer.dart';
 // ignore: unused_import
-import 'package:smart_reading_buddy/core/services/speech/groq_sinhala_scorer.dart'; // FALLBACK — see stopAndScore/startRecording below
+import 'package:smart_reading_buddy/core/services/speech/cloud_sinhala_scorer_alt.dart'; // FALLBACK — see stopAndScore/startRecording below
 import 'package:smart_reading_buddy/core/services/speech/pronunciation_scorer.dart'; // Sinhala NO_INTERNET fallback — see stopAndScore below
 import 'package:smart_reading_buddy/core/services/speech/simple_pronunciation_scorer.dart';
 
@@ -49,6 +49,14 @@ import 'package:smart_reading_buddy/core/services/speech/simple_pronunciation_sc
 /// is revisited with a genuinely different capture strategy later.
 class HybridPronunciationScorer {
   HybridPronunciationScorer._();
+
+  // Sinhala scoring switch (කලින් නම useGeminiForSinhala): false = offline MFCC + DTW විතරයි, internet නැහැ.
+  // true = cloud scorer (Gemini). දැන් default එක false.
+  /// Sinhala scoring switch. false (default): Sinhala words are always
+  /// scored offline by PronunciationScorer (MFCC + DTW) — no network call.
+  /// true: Gemini transcription, with the offline DTW fallback when there's
+  /// no internet. The Gemini code below is kept intact either way.
+  static const bool useCloudForSinhala = false;
 
   static final _stt = SpeechToText();
   static bool _initAttempted = false;
@@ -296,19 +304,28 @@ class HybridPronunciationScorer {
     await _fallbackSub?.cancel();
     _fallbackSub = null;
 
+    // recording routing: Sinhala → MFCC + DTW recorder; English → phone එකේ STT;
+    // STT නැති phone එකක → energy-envelope scorer.
     if (lang == 'si') {
+      // Gemini disabled — offline MFCC + DTW (see useCloudForSinhala).
+      if (!useCloudForSinhala) {
+        await PronunciationScorer.startRecording();
+        _fallbackSub = PronunciationScorer.amplitudeStream.listen(_safeAdd);
+        return;
+      }
+
       // FALLBACK - uncomment to revert to the offline DTW/MFCC scorer
       // await PronunciationScorer.startRecording();
       // _fallbackSub = PronunciationScorer.amplitudeStream.listen(_safeAdd);
       // return;
 
       // FALLBACK - uncomment to revert to Groq
-      // await GroqSinhalaScorer.startRecording();
-      // _fallbackSub = GroqSinhalaScorer.amplitudeStream.listen(_safeAdd);
+      // await CloudSinhalaScorerAlt.startRecording();
+      // _fallbackSub = CloudSinhalaScorerAlt.amplitudeStream.listen(_safeAdd);
       // return;
 
-      await GeminiSinhalaScorer.startRecording();
-      _fallbackSub = GeminiSinhalaScorer.amplitudeStream.listen(_safeAdd);
+      await CloudSinhalaScorer.startRecording();
+      _fallbackSub = CloudSinhalaScorer.amplitudeStream.listen(_safeAdd);
       return;
     }
 
@@ -358,14 +375,14 @@ class HybridPronunciationScorer {
     // its transcription against). Unused for English.
     String? sinhalaScript,
     // Optional Gemini key override, passed straight through to
-    // GeminiSinhalaScorer.stopAndScore — defaults to that method's own
+    // CloudSinhalaScorer.stopAndScore — defaults to that method's own
     // default (Pronunciation's key) when omitted, so every existing call
     // site here is unaffected. Unused for English.
     String? geminiApiKey,
     // Optional, default-preserving pass-through to
-    // GeminiSinhalaScorer.stopAndScore's skipPreprocessing — defaults to
+    // CloudSinhalaScorer.stopAndScore's skipPreprocessing — defaults to
     // false so every existing call site here is unaffected. Unused for
-    // English. See GeminiSinhalaScorer.stopAndScore's doc for why Timed
+    // English. See CloudSinhalaScorer.stopAndScore's doc for why Timed
     // Reading sets this true.
     bool skipPreprocessing = false,
   }) async {
@@ -373,12 +390,22 @@ class HybridPronunciationScorer {
     _fallbackSub = null;
 
     if (lang == 'si') {
+      // Sinhala → offline DTW: PronunciationScorer.stopAndScore (romanised key, උදා: gama).
+      // verdict එක stars/XP වලට හරවනවා: OK = 2★, ALMOST = 1★.
+      // Gemini disabled — offline MFCC + DTW (see useCloudForSinhala).
+      // [word] is the romanised asset key the reference JSONs are named by.
+      if (!useCloudForSinhala) {
+        final dtwVerdict = await PronunciationScorer.stopAndScore(
+            word: word, lang: lang, gradeNum: gradeNum);
+        return _verdictToFallbackResult(dtwVerdict);
+      }
+
       // FALLBACK - uncomment to revert to Groq
-      // final verdict = await GroqSinhalaScorer.stopAndScore(
+      // final verdict = await CloudSinhalaScorerAlt.stopAndScore(
       //     word: sinhalaScript ?? word, gradeNum: gradeNum);
       // return _verdictToFallbackResult(verdict);
 
-      final result = await GeminiSinhalaScorer.stopAndScore(
+      final result = await CloudSinhalaScorer.stopAndScore(
           word: sinhalaScript ?? word,
           gradeNum: gradeNum,
           apiKey: geminiApiKey,
@@ -387,7 +414,7 @@ class HybridPronunciationScorer {
       // No internet — rather than blocking the child with a message, fall
       // back to the offline DTW/MFCC scorer (PronunciationScorer, already
       // built/validated — this is the same fallback path that used to be
-      // commented out above). Reuses the raw WAV GeminiSinhalaScorer just
+      // commented out above). Reuses the raw WAV CloudSinhalaScorer just
       // recorded (see its audioPath doc comment) instead of asking for a
       // second recording. If that path is somehow missing (recorder
       // failed before any file existed), there's nothing to score — falls
@@ -410,6 +437,7 @@ class HybridPronunciationScorer {
       return _verdictToFallbackResult(verdict);
     }
 
+    // English: STT නවත්තලා 0.5s ඉන්නවා final result එක එනකම්; ඊට පස්සේ text lowercase කරනවා.
     await _stt.stop();
     // Give the engine a moment to deliver the final result.
     await Future.delayed(const Duration(milliseconds: 500));
@@ -417,6 +445,8 @@ class HybridPronunciationScorer {
     var recognized = _recognized.toLowerCase().trim();
     final expected  = word.toLowerCase().trim();
 
+    // error_no_match: Android සමහර වෙලාවට කෙටි වචන miss කරනවා;
+    // ඒ නිසා එක පාරක් විතරක් (1.5s) ආයේ listen කරනවා — loop එකක් නෙවෙයි.
     // ── Single automatic retry on error_no_match ─────────────────────────
     // CONFIRMED via real-device testing + logcat (totalListenMs measured
     // at 7000ms+, well past any silence/duration floor): this is not a
@@ -452,6 +482,7 @@ class HybridPronunciationScorer {
     // ignore: avoid_print
     print('Recognized: "$recognized"  conf=${confidence.toStringAsFixed(2)}');
 
+    // verdict 1: කිසිම දෙයක් ඇහුණේ නැත්නම් NO_SPEECH (0★).
     if (recognized.isEmpty) {
       // ignore: avoid_print
       print('Result: NO_SPEECH  peak=$_peakAmplitude\n════════════════');
@@ -459,6 +490,7 @@ class HybridPronunciationScorer {
           verdict: 'NO_SPEECH', stars: 0, xpEarned: 0);
     }
 
+    // verdict 2: _matchesEnglish true නම් OK; stars STT confidence එකෙන්, XP stars වලින්.
     // ── Word match ────────────────────────────────────────────────────────
     if (_matchesEnglish(recognized, expected)) {
       final stars = _starsFromConfidence(confidence);
@@ -470,6 +502,7 @@ class HybridPronunciationScorer {
           rawTranscript: recognized);
     }
 
+    // verdict 3: අකුරු 2ක් දක්වා වෙනස (edit distance ≤ 2) හෝ Soundex ගැලපෙනවා නම් ALMOST (1★, 3 XP).
     // ── ALMOST check (Soundex + similarity ratio) ─────────────────────────
     final tokens = recognized.split(RegExp(r'\s+'));
     final almostByEdit = _editDistance(recognized, expected) <= 2 ||
@@ -485,6 +518,7 @@ class HybridPronunciationScorer {
 
     // ignore: avoid_print
     print('Result: WRONG\n════════════════');
+    // verdict 4: නැත්නම් WRONG. STT නැවැත්තුවට පස්සේ parent ට 1.5s audio එකක් record කරනවා.
     // Sequential, WRONG-only capture — see _recordWrongAttemptAudio's doc
     // comment. _stt.stop() (above) has already fully completed, so the
     // mic is free; this cannot conflict with STT the way the earlier
@@ -501,11 +535,13 @@ class HybridPronunciationScorer {
 
   // ── Matching helpers ──────────────────────────────────────────────────────
 
+  // _matchesEnglish: strategies 5ක් පිළිවෙළට බලනවා; එකක් ගැලපුණොත් OK.
   /// English: 5 strategies — exact, phonetic variants, edit-distance ≤ 1,
   /// similarity ratio ≥ 75 %, Soundex.
   static bool _matchesEnglish(String recognized, String expected) {
     final tokens = recognized.split(RegExp(r'\s+'));
 
+    // S1: හරියටම සමානයි, නැත්නම් ඇහුණු වචන අතරේ target එක තියෙනවා.
     // Strategy 1 — exact / token
     if (recognized == expected || tokens.contains(expected)) {
       // ignore: avoid_print
@@ -513,6 +549,7 @@ class HybridPronunciationScorer {
       return true;
     }
 
+    // S2: phonetic variants list එක (උදා: sun → son) — STT එකට homophones වෙන් කරන්න බැහැ.
     // Strategy 2 — phonetic variant table
     final variants = _englishPhonetics[expected] ?? [];
     for (final v in variants) {
@@ -528,6 +565,7 @@ class HybridPronunciationScorer {
       }
     }
 
+    // S3: edit distance ≤ 1 (guards එක්ක).
     // Strategy 3 — edit distance ≤ 1, tightened for short words.
     // On a short word a single edit distance is too permissive on its own
     // — e.g. "table" vs "sable" is edit-distance 1 but a completely
@@ -542,6 +580,7 @@ class HybridPronunciationScorer {
       return true;
     }
 
+    // S4: similarity ≥ 75% (guards එක්ක).
     // Strategy 4 — similarity ratio ≥ 75 %, tightened for short words
     // (same guard as S3 — see _passesShortWordGuard).
     if (_similarityMatch(recognized, expected) ||
@@ -551,6 +590,7 @@ class HybridPronunciationScorer {
       return true;
     }
 
+    // S5: Soundex — උච්චාරණය සමාන වචන වලට එකම code එක.
     // Strategy 5 — Soundex
     if (_soundexMatch(recognized, expected) ||
         tokens.any((t) => _soundexMatch(t, expected))) {
@@ -564,6 +604,8 @@ class HybridPronunciationScorer {
 
   // ── Quality helpers ───────────────────────────────────────────────────────
 
+  // STT confidence → stars: ≥ 0.80 → 3★, ≥ 0.55 → 2★, නැත්නම් 1★.
+  // confidence 0 (phone එක report කරන්නේ නැත්නම්) → 3★, ළමයාට අසාධාරණ නොවෙන්න.
   /// STT confidence → 1–3 stars.
   /// When Android doesn't report confidence (0.0) an exact match defaults to
   /// 3 stars so the child is never penalised for the OS not reporting it.
@@ -609,6 +651,7 @@ class HybridPronunciationScorer {
     }
   }
 
+  // guard 1: අකුරු 6 හෝ අඩු වචන වලට මුල් අකුර සමාන වෙන්න ඕනේ (table ≠ sable).
   /// Shared secondary guard for S3 and S4 on short words (≤6 letters),
   /// where a raw edit-distance-1 / 75%-similarity signal alone is too
   /// permissive — e.g. "table" vs "sable" is both edit-distance 1 (S3) and
@@ -635,6 +678,8 @@ class HybridPronunciationScorer {
     return candidate[0] == expected[0];
   }
 
+  // guard 2: knownDistinctRealWords list එකේ තියෙන වෙනත් ඇත්ත වචනයක් නම් (light ≠ right)
+  // S3/S4 වලින් accept කරන්නේ නැහැ.
   /// True when [candidate] is a known-distinct real English word, not
   /// [expected] itself — see [knownDistinctRealWords]'s doc comment.
   /// Checked before the length-based [_passesShortWordGuard] and applies
