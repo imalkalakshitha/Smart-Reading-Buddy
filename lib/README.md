@@ -31,7 +31,8 @@ lives in `core/`.
 | `core/dao/` | DAOs shared by more than one feature: `EduPlayDatabase`, `FreeDrawingDao`, `TimedReadingDao`, `NumberLearningDao`, `NumberPracticeDao` | shared (each DAO's feature owns its own table) |
 | `core/data/` | Shared data: word lists, substitution tips, cross-language phoneme map, Timed Reading sentences, `NumbersData` (number words, -teen/-ty pairs, Number Words levels) | shared |
 | `core/widgets/` | Shared widgets: `ComingSoonPlaceholder`, `LoadingDots` (+ unused `MascotReaction`, `SmartBuddyButton`) | shared |
-| `features/pronunciation/` | Pronunciation, calibration and Timed Reading — screens, services (calibration, coaching, phoneme substitution, word diff), data, widgets | Pronunciation function — Imalka |
+| `features/pronunciation/` | Pronunciation and calibration — screens, services (calibration, coaching, phoneme substitution), data, widgets | Pronunciation function — Imalka |
+| `features/timed_reading/` | Timed Reading — screens (home, reading, miscue marking, results, repeated-reading challenge), services (coaching messages, word diff). Its data, model, DAO and speech bridge stay in `core/` | Pronunciation function — Imalka |
 | `features/eduplay_encoding/` | EduPlay (engine, RF model, task repository, screens) and Encoding (word / sentence building) | EduPlay + Encoding function — _(add name)_ |
 | `features/writing/` | Free Drawing recognition, scribble guard, tracing and writing progress screens | Writing function — _(add name)_ |
 | `features/reading/` | Reading module placeholder screens (still hidden in the app) and its data | Reading function — _(add name)_ |
@@ -52,7 +53,7 @@ Changes to these files should be agreed with the Pronunciation owner.
 Each feature uses only the subfolders it needs:
 
 - `screens/` — full screens (nested by area where a feature has several,
-  e.g. `features/pronunciation/screens/timed_reading/`)
+  e.g. `features/pronunciation/screens/calibration/`)
 - `services/` — logic, scorers, generators, helpers
 - `dao/` — database access for the feature's own tables
 - `data/` — static data and config (word lists, constants)
@@ -72,3 +73,19 @@ reorganised: `core/models/word_data.dart`,
 `features/pronunciation/services/stt_pronunciation_scorer.dart`,
 `features/pronunciation/widgets/vmg_widget.dart`,
 `features/pronunciation/widgets/vmg_mouth_widget.dart`.
+
+## To do (needs a separate, confirmed change)
+
+- **Pronunciation mouth pictures:** `PhonemeImageWidget.getImageForPhoneme`
+  (`features/pronunciation/widgets/phoneme_image_widget.dart`) shows the
+  wrong mouth shape for three sounds when given CMU/letter input: `AO`
+  (as in "four") shows wide open instead of rounded lips; `DH` (as in
+  "this") shows teeth together instead of the tongue between the teeth;
+  `W` shows open-mid instead of rounded lips. Fixing the mapping changes
+  what Pronunciation shows, so it should be agreed with the Pronunciation
+  owner first.
+- **Same mapping, IPA syllables starting with ð:** `ð` is matched only as
+  a whole symbol, so a syllable such as `'ðə'` ("the") falls through to
+  the open-mid picture instead of the tongue between the teeth (the
+  first-character fallback has no `ð` / `θ` case). Same owner, same
+  separate change as above.

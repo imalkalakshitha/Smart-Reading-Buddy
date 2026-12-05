@@ -84,6 +84,8 @@ class _ParentPronunciationAnalyticsScreenState
     final profiles = await LocalStorage.getAllProfiles();
     final profile = profiles.where((p) => p.name == profileName).firstOrNull;
 
+    // dashboard load: SessionLogger queries ඔක්කොම මෙතන — sessions, streak, accuracy, trouble sounds,
+    // cross-language, trend, sound patterns, suggestions, assigned practice; ඔක්කොම profile_name එකෙන් filter කරනවා.
     final sessionCount = await SessionLogger.getSessionCount(profileName: profileName);
     final streak = await SessionLogger.getStreakDaysForProfile(profileName);
     final wordAccuracy = await SessionLogger.getWordAccuracy(profileName: profileName);
@@ -338,6 +340,8 @@ class _ParentPronunciationAnalyticsScreenState
     );
   }
 
+  // Assign Practice: parent තෝරපු sound එක LocalStorage slot එකට save කරනවා;
+  // ළමයාගේ Pronunciation home එකේ banner එකක් විදිහට පේනවා.
   /// Stores a local-only "assigned practice" flag for this child, picked
   /// up by pronunciation_home_screen.dart next time they open the
   /// Pronunciation module. See LocalStorage.setAssignedPractice.

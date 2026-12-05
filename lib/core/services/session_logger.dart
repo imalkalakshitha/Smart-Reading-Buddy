@@ -10,6 +10,8 @@ class SessionLogger {
     return _db!;
   }
 
+  // SQLite: reading_buddy.db එක open කරනවා; version 19 —
+  // onUpgrade එකෙන් පරණ data නැති නොකර tables/columns එකතු කරනවා.
   static Future<Database> _open() async {
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, 'reading_buddy.db');
@@ -518,6 +520,7 @@ class SessionLogger {
   /// the sole owner of Pronunciation's 5 tables.
   static Future<Database> get database => _database;
 
+  // saveSession: sessions table එකට row එකක් (XP, correct/almost/wrong, assigned practice); sessionId return කරනවා.
   static Future<int> saveSession({
     required String grade,
     required String language,
@@ -548,6 +551,7 @@ class SessionLogger {
     });
   }
 
+  // saveWordAttempts: batch එකකින් attempt rows ඔක්කොම එකපාර insert කරනවා.
   static Future<void> saveWordAttempts(
     int sessionId,
     List<Map<String, dynamic>> attempts,
@@ -748,6 +752,8 @@ class SessionLogger {
 
   // ── PEPA ──────────────────────────────────────────────────────────────────
 
+  // savePhonemeAttempts (PEPA): වචනයේ හොඳම verdict එක (OK > ALMOST > WRONG) හොයනවා;
+  // ඒ වචනයේ හැම sound එකකටම row එකක්; correct = 1 වචනය OK නම් විතරයි.
   /// Log one row per phoneme per word for PEPA analysis.
   ///
   /// Uses the BEST result per word (OK > ALMOST > WRONG) so that a word
@@ -822,6 +828,7 @@ class SessionLogger {
       where += " AND timestamp >= datetime('now', '-$lastNDays days')";
     }
 
+    // getPhonemeStats SQL: sound එකකට total සහ incorrect ගණන; වැඩිපුරම වැරදුණු ඒවා උඩට.
     return db.rawQuery('''
       SELECT
         phoneme,
@@ -855,6 +862,7 @@ class SessionLogger {
     return (rows.first['cnt'] as int?) ?? 0;
   }
 
+  // getSessionCount: phoneme_attempts වල distinct session_id ගණන — sessions table එකේ profile_name නැති නිසා.
   /// Count distinct pronunciation sessions [profileName] has completed.
   ///
   /// The `sessions` table has no profile_name column (it's shared across
@@ -944,6 +952,7 @@ class SessionLogger {
 
   // ── Phonological substitution patterns ──────────────────────────────────
 
+  // savePhonemeSubstitutions: expected → produced swap එකකට row එකක්.
   /// Logs one row per detected (expected → produced) phoneme substitution
   /// for a WRONG/ALMOST attempt — see PhonemeSubstitutionAnalyzer, which
   /// computes [substitutions] from the expected phoneme sequence vs the raw
@@ -994,6 +1003,8 @@ class SessionLogger {
     }
     args.add(minOccurrences);
 
+    // getTopSubstitutionPatterns SQL: swap එක එක ගණන් කරනවා, HAVING COUNT ≥ 3 —
+    // එක පාරක STT වැරදීමක් pattern එකක් විදිහට පෙන්නන්නේ නැහැ.
     return db.rawQuery('''
       SELECT expected_phoneme, produced_phoneme, language, COUNT(*) AS occurrences
       FROM phoneme_substitutions

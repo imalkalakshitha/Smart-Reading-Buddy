@@ -22,11 +22,11 @@ import 'package:smart_reading_buddy/features/writing/screens/writing_progress_sc
 import 'package:smart_reading_buddy/features/writing/screens/free_drawing_letter_picker_screen.dart';
 import 'package:smart_reading_buddy/features/writing/screens/free_drawing_letter_level_screen.dart';
 import 'package:smart_reading_buddy/features/pronunciation/screens/calibration/calibration_screen.dart';
-import 'package:smart_reading_buddy/features/pronunciation/screens/timed_reading/timed_reading_home_screen.dart';
-import 'package:smart_reading_buddy/features/pronunciation/screens/timed_reading/reading_screen.dart';
-import 'package:smart_reading_buddy/features/pronunciation/screens/timed_reading/miscue_marking_screen.dart';
-import 'package:smart_reading_buddy/features/pronunciation/screens/timed_reading/results_screen.dart';
-import 'package:smart_reading_buddy/features/pronunciation/screens/timed_reading/repeated_reading_challenge_screen.dart';
+import 'package:smart_reading_buddy/features/timed_reading/screens/timed_reading_home_screen.dart';
+import 'package:smart_reading_buddy/features/timed_reading/screens/reading_screen.dart';
+import 'package:smart_reading_buddy/features/timed_reading/screens/miscue_marking_screen.dart';
+import 'package:smart_reading_buddy/features/timed_reading/screens/results_screen.dart';
+import 'package:smart_reading_buddy/features/timed_reading/screens/repeated_reading_challenge_screen.dart';
 import 'package:smart_reading_buddy/features/numbers/screens/numbers_hub_screen.dart';
 import 'package:smart_reading_buddy/core/models/local_storage.dart';
 import 'package:smart_reading_buddy/features/pronunciation/data/pronunciation_args.dart';

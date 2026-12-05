@@ -11,6 +11,7 @@ import 'package:smart_reading_buddy/core/services/numbers/level_config.dart';
 import 'package:smart_reading_buddy/core/services/numbers/learner_grade.dart';
 import 'package:smart_reading_buddy/core/services/numbers/level_progress.dart';
 import 'package:smart_reading_buddy/features/numbers/services/number_question.dart';
+import 'package:smart_reading_buddy/features/numbers/services/numbers_buddy.dart';
 import 'package:smart_reading_buddy/features/numbers/services/question_generator.dart';
 import 'package:smart_reading_buddy/features/numbers/screens/learning/activities/build_activity.dart';
 import 'package:smart_reading_buddy/features/numbers/screens/learning/activities/calculation_activity.dart';
@@ -33,6 +34,10 @@ enum _Feedback { none, correct, tryAgain, step, revealed }
 /// first try. A wrong answer gets a soft "Let's try again!"; after
 /// [_maxTries] wrong answers the answer is shown gently and the session moves on. Each
 /// question is saved when it resolves (NumberLearningDao).
+///
+/// Feedback ("Great job!", "Let's try again!", "The answer is …") shows
+/// inside the activity's picture card (VisualCard, via FeedbackScope);
+/// the tapped option itself is marked by the activity.
 class NumberLearningSessionScreen extends StatefulWidget {
   final LevelConfig level;
 
@@ -61,22 +66,31 @@ class _NumberLearningSessionScreenState extends State<NumberLearningSessionScree
   DateTime _questionStart = DateTime.now();
   Timer? _advanceTimer;
 
-  /// Inline feedback card under the question (see FeedbackSlot).
+  /// Feedback shown inside the activity's picture card (see VisualCard).
   FeedbackMessage? _card;
   int _cardId = 0;
   Timer? _cardTimer;
   bool _finished = false;
+
+  // Smart Buddy: PRAISE on every 3rd first-try correct in a row, RETRY on a
+  // question's first wrong try, ENCOURAGE when the answer is revealed, and
+  // SESSION_END / ENCOURAGE when the level ends. Sent only after the app
+  // voice finishes (see NumbersBuddy).
+  final _buddy = NumbersBuddy.instance;
+  final _streak = PraiseStreak();
 
   NumberQuestion get _q => _questions![_index];
 
   @override
   void initState() {
     super.initState();
+    _buddy.attach(this, speaking: _speaker.speaking);
     _load();
   }
 
   @override
   void dispose() {
+    _buddy.detach(this);
     _advanceTimer?.cancel();
     _cardTimer?.cancel();
     _speaker.stop();
@@ -134,7 +148,7 @@ class _NumberLearningSessionScreenState extends State<NumberLearningSessionScree
         // First step of a two-step question (find, then colour) — no
         // point yet, and it doesn't count against the child.
         setState(() => _feedback = _Feedback.step);
-        _showCard('⭐', 'Great! ${_q.followUpPrompt ?? ''}', FeedbackTone.good);
+        _showCard('⭐', 'Great!', FeedbackTone.good);
         _speaker.say(_q.followUpSpeech ?? 'Great!');
         return true;
       case AnswerResult.correct:
@@ -146,22 +160,25 @@ class _NumberLearningSessionScreenState extends State<NumberLearningSessionScree
         // Stays up until the next question (1.5 s), so no auto-hide.
         _showCard('🎉', 'Great job!', FeedbackTone.good, autoHide: false);
         _speaker.say('Great job!');
+        if (_streak.correct(firstTry: _wrongs == 0)) _buddy.react(BuddyReaction.praise);
         _advanceTimer = Timer(const Duration(milliseconds: 1500), _next);
         return true;
       case AnswerResult.wrong:
         _wrongs++;
+        _streak.miss();
         if (_wrongs < _maxTries) {
           setState(() => _feedback = _Feedback.tryAgain);
           _showCard('💪', "Let's try again!", FeedbackTone.tryAgain);
           _speaker.say("Let's try again!");
+          if (_wrongs == 1) _buddy.react(BuddyReaction.retry);
         } else {
           _save(correct: false, score: 0);
-          _cardTimer?.cancel();
-          setState(() {
-            _card = null;
-            _feedback = _Feedback.revealed;
-          });
+          setState(() => _feedback = _Feedback.revealed);
+          // Stays up until Next.
+          _showCard('', 'The answer is ${NumberAnswerCheck.answerText(_q)}', FeedbackTone.revealed,
+              autoHide: false);
           _speaker.say('The answer is ${NumberAnswerCheck.answerText(_q)}');
+          _buddy.react(BuddyReaction.encourage);
         }
         return false;
     }
@@ -194,12 +211,27 @@ class _NumberLearningSessionScreenState extends State<NumberLearningSessionScree
     ).catchError((Object e) => debugPrint('[NumberLearning] save failed: $e'));
   }
 
-  void _next() {
+  bool _waitingForBuddy = false;
+
+  Future<void> _next() async {
     _advanceTimer?.cancel();
-    if (!mounted) return;
+    if (!mounted || _waitingForBuddy) return;
+    // A buddy reaction is pending or its clip is still playing: keep this
+    // question on screen until the clip is done, so the next question's
+    // voice doesn't talk over the buddy. Without a connected buddy nothing
+    // is ever pending, so this is skipped and the timing is unchanged.
+    if (_buddy.hasClipToWaitFor) {
+      _waitingForBuddy = true;
+      await _buddy.waitForClip();
+      _waitingForBuddy = false;
+      if (!mounted) return;
+    }
     if (_index >= _questions!.length - 1) {
       setState(() => _finished = true);
-      _speaker.say(_score >= LevelProgressRules.passScore ? 'Well done! Level passed!' : 'Well done!');
+      final passed = _score >= LevelProgressRules.passScore;
+      _speaker.say(passed ? 'Well done! Level passed!' : 'Well done!');
+      // One reaction for the end: passing is also what opens the next level.
+      _buddy.sessionEnded(passed: passed);
       return;
     }
     setState(() => _index++);
@@ -240,60 +272,68 @@ class _NumberLearningSessionScreenState extends State<NumberLearningSessionScree
     final total = _questions!.length;
     return Column(
       children: [
-        // Fixed top: progress, the question, and the feedback card slot.
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-          child: Column(
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        value: (_index + 1) / total,
-                        minHeight: 10,
-                        backgroundColor: AppColors.divider,
-                        valueColor: const AlwaysStoppedAnimation(LearningColors.accent),
-                      ),
-                    ),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: (_index + 1) / total,
+                    minHeight: 10,
+                    backgroundColor: AppColors.divider,
+                    valueColor: const AlwaysStoppedAnimation(LearningColors.accent),
                   ),
-                  const SizedBox(width: 12),
-                  Text(
-                    '${_index + 1} / $total',
-                    style: GoogleFonts.nunito(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 18),
-              InstructionBar(prompt: _q.prompt, onReplay: _replay),
-              FeedbackSlot(message: _card),
+              const SizedBox(width: 12),
+              Text(
+                '${_index + 1} / $total',
+                style: GoogleFonts.nunito(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textSecondary,
+                ),
+              ),
             ],
           ),
         ),
-        // The activity, centred vertically in the space left (scrolls when
-        // it's taller than that), so there's no big empty gap at the bottom.
+        // The instruction, the picture card and the answers as one block,
+        // centred vertically in the space left (scrolls only if it's taller).
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) => SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              padding: const EdgeInsets.fromLTRB(20, kBlockGap, 20, 20),
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: (box.maxHeight - 20).clamp(0.0, double.infinity)),
+                constraints:
+                    BoxConstraints(minHeight: (box.maxHeight - kBlockGap - 20).clamp(0.0, double.infinity)),
                 child: Center(
-                  child: KeyedSubtree(
-                    key: ValueKey(_index),
-                    child: _activity(_q),
-                  ).animate(key: ValueKey('a$_index')).fadeIn(duration: 250.ms),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InstructionBar(prompt: _q.prompt, onReplay: _replay),
+                      const SizedBox(height: kBlockGap),
+                      FeedbackScope(
+                        message: _card,
+                        child: KeyedSubtree(
+                          key: ValueKey(_index),
+                          child: _activity(_q),
+                        ).animate(key: ValueKey('a$_index')).fadeIn(duration: 250.ms),
+                      ),
+                      if (_feedback == _Feedback.revealed) ...[
+                        const SizedBox(height: kBlockGap),
+                        PillButton(label: 'Next →', color: LearningColors.accent, onTap: _next)
+                            .animate(key: ValueKey('n$_index'))
+                            .fadeIn(duration: 250.ms),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        if (_feedback == _Feedback.revealed) _revealBar(),
       ],
     );
   }
@@ -332,42 +372,6 @@ class _NumberLearningSessionScreenState extends State<NumberLearningSessionScree
           speaker: _speaker,
           replaySignal: _replaySignal),
     };
-  }
-
-  /// After the last try: the answer, shown gently, with Next. The only
-  /// feedback left at the bottom — it needs the button.
-  Widget _revealBar() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-      decoration: const BoxDecoration(
-        color: LearningColors.tryAgainSurface,
-        border: Border(top: BorderSide(color: LearningColors.tryAgain, width: 3)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              const Text('💡', style: TextStyle(fontSize: 32)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  "The answer is ${NumberAnswerCheck.answerText(_q)}. Let's keep going!",
-                  style: GoogleFonts.nunito(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          PillButton(label: 'Next →', color: LearningColors.accent, onTap: _next),
-        ],
-      ),
-    ).animate(key: ValueKey('r$_index')).slideY(begin: 0.4, duration: 200.ms).fadeIn();
   }
 
   Widget _summary() => SessionSummaryView(

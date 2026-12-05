@@ -79,6 +79,8 @@ class CrossLanguageAnalyzer {
       final enTotal = enRow == null ? 0 : enRow['total'] as int;
       final enIncorrect = enRow == null ? 0 : enRow['incorrect'] as int;
 
+      // cross-language rule: භාෂා දෙකේම tries ≥ 3 ඕනේ; error rate දෙකම ≥ 40% නම් විතරක් pattern එකක් —
+      // ඒ කියන්නේ භාෂා දෙකේම එකම කට හැඩය අමාරුයි.
       if (siTotal < _minAttempts || enTotal < _minAttempts) continue;
 
       final siRate = siIncorrect / siTotal;

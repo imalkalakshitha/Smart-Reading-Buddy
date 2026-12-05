@@ -6,7 +6,7 @@ import 'package:smart_reading_buddy/core/data/timed_reading_data.dart';
 import 'package:smart_reading_buddy/core/models/app_colors.dart';
 import 'package:smart_reading_buddy/core/models/app_state.dart';
 import 'package:smart_reading_buddy/core/models/timed_reading_session.dart';
-import 'package:smart_reading_buddy/features/pronunciation/screens/timed_reading/reading_screen.dart';
+import 'package:smart_reading_buddy/features/timed_reading/screens/reading_screen.dart';
 
 /// Repeated Reading Challenge — same sentence set read 3 times in a row,
 /// tracking WPM per attempt so the child can see themselves get faster.

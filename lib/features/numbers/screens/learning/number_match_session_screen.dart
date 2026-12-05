@@ -12,6 +12,7 @@ import 'package:smart_reading_buddy/core/services/numbers/level_config.dart';
 import 'package:smart_reading_buddy/core/services/numbers/level_progress.dart';
 import 'package:smart_reading_buddy/features/numbers/services/match_game.dart';
 import 'package:smart_reading_buddy/features/numbers/services/number_words.dart';
+import 'package:smart_reading_buddy/features/numbers/services/numbers_buddy.dart';
 import 'package:smart_reading_buddy/features/numbers/screens/learning/learning_widgets.dart';
 import 'package:smart_reading_buddy/features/numbers/screens/learning/number_visuals.dart';
 import 'package:smart_reading_buddy/features/numbers/screens/learning/session_summary.dart';
@@ -49,21 +50,30 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
   int _pairsDone = 0;
   int _score = 0;
   DateTime _lastMatchAt = DateTime.now();
-  /// Inline feedback card under the instruction (see FeedbackSlot).
+  /// Feedback shown over the board (see CardFeedbackOverlay).
   FeedbackMessage? _message;
   int _messageId = 0;
   Timer? _messageTimer;
   bool _finished = false;
+
+  // Smart Buddy: RETRY only for an avoidable mismatch (the partner card had
+  // already been seen — exploring isn't a mistake); a pair matched first
+  // time counts toward the every-3rd PRAISE; SESSION_END / ENCOURAGE at the
+  // end. Sent only after the app voice finishes.
+  final _buddy = NumbersBuddy.instance;
+  final _streak = PraiseStreak();
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
+    _buddy.attach(this, speaking: _speaker.speaking);
     _load();
   }
 
   @override
   void dispose() {
+    _buddy.detach(this);
     _timer?.cancel();
     _messageTimer?.cancel();
     _speaker.stop();
@@ -115,6 +125,10 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
         });
         _showMessage('💪', "Let's try again!", FeedbackTone.tryAgain);
         _speaker.say("${_spoken(card)}. Let's try again!");
+        if (r.avoidable) {
+          _streak.miss();
+          _buddy.react(BuddyReaction.retry);
+        }
         _timer = Timer(kWrongResetDelay, () {
           if (!mounted) return;
           setState(() {
@@ -127,6 +141,7 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
 
   void _onMatch(int value) {
     final point = _game.pairScore(value);
+    if (_streak.correct(firstTry: point == 1)) _buddy.react(BuddyReaction.praise);
     final now = DateTime.now();
     NumberLearningDao.saveAttempt(
       profileName: AppState.name,
@@ -149,15 +164,25 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
     _speaker.say('${NumberWords.of(value)}. Great match!');
 
     if (_pairsDone >= MatchBoardGenerator.pairsPerSession) {
-      _timer = Timer(const Duration(milliseconds: 1400), () {
+      _timer = Timer(const Duration(milliseconds: 1400), () async {
         if (!mounted) return;
+        if (_buddy.hasClipToWaitFor) {
+          await _waitForBuddyClip();
+          if (!mounted) return;
+        }
         setState(() => _finished = true);
-        _speaker.say(_score >= LevelProgressRules.passScore ? 'Well done! Level passed!' : 'Well done!');
+        final passed = _score >= LevelProgressRules.passScore;
+        _speaker.say(passed ? 'Well done! Level passed!' : 'Well done!');
+        _buddy.sessionEnded(passed: passed);
       });
     } else if (_game.done) {
       setState(() => _busy = true);
-      _timer = Timer(const Duration(milliseconds: 1400), () {
+      _timer = Timer(const Duration(milliseconds: 1400), () async {
         if (!mounted) return;
+        if (_buddy.hasClipToWaitFor) {
+          await _waitForBuddyClip();
+          if (!mounted) return;
+        }
         setState(() {
           _boardIndex++;
           _game = MatchGame(_boards![_boardIndex]);
@@ -166,6 +191,15 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
         });
       });
     }
+  }
+
+  /// Holds the current board (cards locked, so a flip's spoken word can't
+  /// talk over the buddy) until the buddy's clip is done. Called only when
+  /// hasClipToWaitFor is true — callers check that first, so without a
+  /// connected buddy the timing is exactly unchanged.
+  Future<void> _waitForBuddyClip() async {
+    setState(() => _busy = true);
+    await _buddy.waitForClip();
   }
 
   @override
@@ -206,55 +240,65 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
     final cols = cards.length <= 6 ? 3 : 4;
     return Column(
       children: [
-        // Fixed top: progress, the instruction, and the feedback card slot.
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-          child: Column(
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        value: _pairsDone / MatchBoardGenerator.pairsPerSession,
-                        minHeight: 10,
-                        backgroundColor: AppColors.divider,
-                        valueColor: const AlwaysStoppedAnimation(LearningColors.accent),
-                      ),
-                    ),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: _pairsDone / MatchBoardGenerator.pairsPerSession,
+                    minHeight: 10,
+                    backgroundColor: AppColors.divider,
+                    valueColor: const AlwaysStoppedAnimation(LearningColors.accent),
                   ),
-                  const SizedBox(width: 12),
-                  Text(
-                    'Pairs $_pairsDone / ${MatchBoardGenerator.pairsPerSession}',
-                    style: GoogleFonts.nunito(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textSecondary),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 18),
-              InstructionBar(prompt: 'Find the pairs', onReplay: () => _speaker.say(_instruction)),
-              FeedbackSlot(message: _message),
+              const SizedBox(width: 12),
+              Text(
+                'Pairs $_pairsDone / ${MatchBoardGenerator.pairsPerSession}',
+                style: GoogleFonts.nunito(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textSecondary),
+              ),
             ],
           ),
         ),
-        // The board, centred vertically in the space left.
+        // The instruction and the board as one block, centred vertically in
+        // the space left (scrolls only if it's taller).
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) => SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              padding: const EdgeInsets.fromLTRB(20, kBlockGap, 20, 20),
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: (box.maxHeight - 20).clamp(0.0, double.infinity)),
+                constraints:
+                    BoxConstraints(minHeight: (box.maxHeight - kBlockGap - 20).clamp(0.0, double.infinity)),
                 child: Center(
-                  child: GridView.count(
-                    key: ValueKey(_boardIndex),
-                    crossAxisCount: cols,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 0.8,
-                    children: [for (var i = 0; i < cards.length; i++) _card(i)],
-                  ).animate(key: ValueKey('b$_boardIndex')).fadeIn(duration: 300.ms),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InstructionBar(prompt: 'Find the pairs', onReplay: () => _speaker.say(_instruction)),
+                      const SizedBox(height: kBlockGap),
+                      // Feedback shows over the board without covering it
+                      // (no tint, taps pass through), so play carries on.
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          GridView.count(
+                            key: ValueKey(_boardIndex),
+                            crossAxisCount: cols,
+                            shrinkWrap: true,
+                            clipBehavior: Clip.none,
+                            physics: const NeverScrollableScrollPhysics(),
+                            mainAxisSpacing: 12,
+                            crossAxisSpacing: 12,
+                            childAspectRatio: 0.8,
+                            children: [for (var i = 0; i < cards.length; i++) _card(i)],
+                          ).animate(key: ValueKey('b$_boardIndex')).fadeIn(duration: 300.ms),
+                          Positioned.fill(child: CardFeedbackOverlay(message: _message, scrim: false)),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -295,6 +339,13 @@ class _NumberMatchSessionScreenState extends State<NumberMatchSessionScreen> {
         ),
       ),
     );
+    // A matched pair: ✓ + a quick pop (as it's matched).
+    if (matched) {
+      return correctPop(Stack(
+        clipBehavior: Clip.none,
+        children: [tile, const Positioned(top: -8, right: -8, child: CorrectBadge())],
+      ));
+    }
     if (!_peek.contains(i)) return tile;
     // A mismatched pair: 🔄 + one gentle shake, then both flip back.
     return gentleShake(Stack(

@@ -42,8 +42,8 @@ class _GeminiModelNotFoundException implements Exception {
 /// Fully self-contained — does not touch PronunciationScorer (DTW) or
 /// HybridPronunciationScorer's English STT path. Requires internet; see
 /// [stopAndScore]'s NO_INTERNET result.
-class GeminiSinhalaScorer {
-  GeminiSinhalaScorer._();
+class CloudSinhalaScorer {
+  CloudSinhalaScorer._();
 
   static final _recorder = AudioRecorder();
 
